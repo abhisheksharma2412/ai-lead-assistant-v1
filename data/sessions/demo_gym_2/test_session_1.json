@@ -1,0 +1,34 @@
+{
+  "tenant_id": "demo_gym_2",
+  "session_id": "test_session_1",
+  "created_at": "2026-02-26T18:48:19.683919",
+  "lead": {},
+  "lead_capture": {
+    "last_asked": null,
+    "pending_intent": null,
+    "conv_answers_count": 0,
+    "conv_gate_triggered": false
+  },
+  "messages": [
+    {
+      "role": "user",
+      "text": "What are your hours?",
+      "ts": "2026-02-26T18:48:19.690777"
+    },
+    {
+      "role": "assistant",
+      "text": "Hours: None Schedule: https://demo-gym-2.com/hours",
+      "ts": "2026-02-26T18:48:19.690777"
+    },
+    {
+      "role": "user",
+      "text": "What are your hours?",
+      "ts": "2026-02-26T18:50:57.954833"
+    },
+    {
+      "role": "assistant",
+      "text": "Hours: Mon-Fri 6am-8pm, Sat 8am-1pm Schedule: https://demo-gym-2.com/hours",
+      "ts": "2026-02-26T18:50:57.954833"
+    }
+  ]
+}

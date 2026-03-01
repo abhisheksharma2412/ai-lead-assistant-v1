@@ -1,0 +1,8 @@
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "user", "ts": "2026-02-05T18:04:15.340340"}
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "assistant", "mode": "json_only", "ts": "2026-02-05T18:04:15.340340"}
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "user", "ts": "2026-02-05T18:04:25.664827"}
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "assistant", "mode": "json_only", "ts": "2026-02-05T18:04:25.664827"}
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "user", "ts": "2026-02-05T18:04:34.869602"}
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "assistant", "mode": "json_only", "ts": "2026-02-05T18:04:34.869602"}
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "user", "ts": "2026-02-05T18:04:41.497774"}
+{"type": "message", "tenant_id": "crossfit_hoboken", "session_id": "test-session-1", "role": "assistant", "mode": "json_only", "ts": "2026-02-05T18:04:41.497774"}

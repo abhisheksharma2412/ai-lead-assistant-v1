@@ -1,0 +1,112 @@
+{
+    "business_name": "CrossFit Hoboken",
+  
+    "website": "https://www.crossfithoboken.com",
+  
+    "address": {
+      "primary": "Hoboken, NJ",
+      "notes": "See website for exact address and directions."
+    },
+  
+    "hours": {
+      "staffed_hours": "Varies by day (see schedule link for class times).",
+      "notes": "Class schedules change occasionally based on season and coaching availability.",
+      "link": "https://www.crossfithoboken.com/schedule"
+    },
+  
+    "pricing_policy": {
+      "disclaimer": "Prices may change. Confirm current options on the pricing page.",
+      "allow_exact_prices_before_phone": false,
+      "link": "https://www.crossfithoboken.com/pricing",
+      "summary": [
+        { "label": "Monthly Unlimited", "amount_display": "$240/month" },
+        { "label": "Open Gym Monthly", "amount_display": "$130/month" },
+        { "label": "5-Class Pack", "amount_display": "$115" },
+        { "label": "10-Class Pack", "amount_display": "$210" }
+      ]
+    },
+  
+    "v1_opening_message": "Hi! 👋 I can share pricing, class schedule, or help you start a free trial.",
+  
+    "gating": {
+      "mode": "soft",
+      "allow_exact_prices_before_phone": false,
+      "allow_links_before_contact": true
+    },
+  
+    "v1_intent_links": {
+      "pricing": "https://www.crossfithoboken.com/pricing",
+      "schedule": "https://www.crossfithoboken.com/schedule",
+      "hours": "https://www.crossfithoboken.com",
+      "location": "https://www.crossfithoboken.com/contact",
+      "trial": "https://crossfithoboken.wodify.com/OnlineSalesPage/Main",
+      "booking": "https://crossfithoboken.wodify.com/OnlineSalesPage/Main"
+    },
+  
+    "offerings": [
+      {
+        "name": "CrossFit Classes",
+        "summary": "Coach-led group classes with strength and conditioning.",
+        "link": "https://www.crossfithoboken.com"
+      },
+      {
+        "name": "Free Trial / Intro",
+        "summary": "Try a session to see if it’s a fit.",
+        "link": "https://crossfithoboken.wodify.com/OnlineSalesPage/Main"
+      },
+      {
+        "name": "Open Gym",
+        "summary": "Train independently during open gym times (when available).",
+        "link": "https://www.crossfithoboken.com"
+      }
+    ],
+  
+    "cta": {
+      "text": "Want to try it first? You can book a free trial.",
+      "link": "https://crossfithoboken.wodify.com/OnlineSalesPage/Main"
+    },
+  
+    "lead_capture": {
+      "required_fields": ["first_name", "phone"],
+  
+      "prompt_order": [
+        "first_name",
+        "phone",
+        "email",
+        "fitness_experience",
+        "goals"
+      ],
+  
+      "prompts": {
+        "first_name": "What’s your first name?",
+        "phone": "What’s the best phone number to reach you?",
+        "email": "Want to share an email as well (optional)?",
+        "fitness_experience": "Have you done CrossFit or group training before?",
+        "goals": "What are you hoping to work on or improve?"
+      }
+    },
+  
+    "assistant_policy": {
+      "message_library": {
+        "opening_variants": [
+          "Hi! 👋 I can share pricing, class schedule, or help you start a free trial."
+        ],
+        "gate_pricing_variants": [
+          "We have a few membership options depending on how often you plan to train. If you share a phone number, I can help you choose the best fit.",
+          "Totally — we have a few ways to join (unlimited vs class packs). Want to share a phone number so I can point you to the best option for your goals?"
+        ],
+        "ask_phone_generic_variants": [
+          "If you’d like, share a **phone number** and I’ll help you pick the best option.",
+          "What’s the best **phone number** for you? I can help you get started."
+        ],
+        "why_phone_variants": [
+          "Totally fair — phone is optional. We use it only to follow up if you want help getting started (like confirming the right plan or trial details).",
+          "No worries — it’s optional. A phone number just helps if you want quick follow-up on the best plan or trial times."
+        ],
+        "phone_refusal_variants": [
+          "No problem at all — you can still check details here: {pricing_link} or book a trial here: {trial_link}.",
+          "All good — you can book directly here: {trial_link}. If you want, you can also see membership options here: {pricing_link}."
+        ]
+      }
+    }
+  }

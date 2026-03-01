@@ -1,0 +1,4 @@
+{"type": "lead_webhook_delivered", "tenant_id": "demo_gym_2", "session_id": "lead_webhook_test_1", "ts": "2026-03-01T20:00:15.400255", "attempt": 2, "status_code": 200, "error": null}
+{"type": "lead_field_captured", "tenant_id": "demo_gym_2", "session_id": "lead_webhook_test_2", "field": "first_name", "ts": "2026-03-01T20:01:46.389674"}
+{"type": "lead_field_captured", "tenant_id": "demo_gym_2", "session_id": "lead_webhook_test_2", "field": "phone", "ts": "2026-03-01T20:01:46.415379"}
+{"type": "lead_webhook_delivered", "tenant_id": "demo_gym_2", "session_id": "lead_webhook_test_2", "ts": "2026-03-01T20:01:46.415379", "attempt": 1, "status_code": 200, "error": null}

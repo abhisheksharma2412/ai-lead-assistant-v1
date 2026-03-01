@@ -1,0 +1,64 @@
+{
+  "tenant_id": "crossfit_hoboken",
+  "session_id": "test1",
+  "created_at": "2026-02-09T16:52:36.322009",
+  "lead": {
+    "first_name": "priyal",
+    "phone": "3234344332"
+  },
+  "lead_capture": {
+    "last_asked": null
+  },
+  "messages": [
+    {
+      "role": "user",
+      "text": "pricing please",
+      "ts": "2026-02-09T16:52:36.339909"
+    },
+    {
+      "role": "assistant",
+      "text": "What\u2019s your first name?",
+      "ts": "2026-02-09T16:52:36.339909"
+    },
+    {
+      "role": "user",
+      "text": "priyal",
+      "ts": "2026-02-09T16:53:17.507999"
+    },
+    {
+      "role": "assistant",
+      "text": "What\u2019s the best phone number to reach you?",
+      "ts": "2026-02-09T16:53:17.507999"
+    },
+    {
+      "role": "user",
+      "text": "3234344332",
+      "ts": "2026-02-09T16:53:27.834694"
+    },
+    {
+      "role": "assistant",
+      "text": "Prices may change. Confirm current options on the pricing page.\n- Monthly Unlimited: $240/month\n- Open Gym Monthly: $130/month\n- 5-Class Pack: $115\n- 10-Class Pack: $210\n\nView full details: https://www.crossfithoboken.com/pricing",
+      "ts": "2026-02-09T16:53:27.834694"
+    },
+    {
+      "role": "user",
+      "text": "3234344332",
+      "ts": "2026-02-09T16:53:28.678343"
+    },
+    {
+      "role": "assistant",
+      "text": "Tell me what you\u2019re trying to achieve and I\u2019ll guide you on the best next step.",
+      "ts": "2026-02-09T16:53:28.678343"
+    },
+    {
+      "role": "user",
+      "text": "pricing please",
+      "ts": "2026-02-09T16:53:40.473642"
+    },
+    {
+      "role": "assistant",
+      "text": "Prices may change. Confirm current options on the pricing page.\n- Monthly Unlimited: $240/month\n- Open Gym Monthly: $130/month\n- 5-Class Pack: $115\n- 10-Class Pack: $210\n\nView full details: https://www.crossfithoboken.com/pricing",
+      "ts": "2026-02-09T16:53:40.473642"
+    }
+  ]
+}

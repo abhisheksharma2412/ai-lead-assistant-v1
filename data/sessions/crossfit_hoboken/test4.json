@@ -1,0 +1,39 @@
+{
+  "tenant_id": "crossfit_hoboken",
+  "session_id": "test4",
+  "created_at": "2026-02-09T16:56:50.415937",
+  "lead": {},
+  "lead_capture": {},
+  "messages": [
+    {
+      "role": "user",
+      "text": "what are your hours?",
+      "ts": "2026-02-09T16:56:50.427148"
+    },
+    {
+      "role": "assistant",
+      "text": "Staffed hours: Varies by day (see schedule link for class times). Full schedule: https://www.crossfithoboken.com/schedule",
+      "ts": "2026-02-09T16:56:50.427148"
+    },
+    {
+      "role": "user",
+      "text": "When are you open?",
+      "ts": "2026-02-09T16:57:40.253222"
+    },
+    {
+      "role": "assistant",
+      "text": "How can I help?",
+      "ts": "2026-02-09T16:57:40.253222"
+    },
+    {
+      "role": "user",
+      "text": "When are you open?",
+      "ts": "2026-02-09T16:57:47.237447"
+    },
+    {
+      "role": "assistant",
+      "text": "How can I help?",
+      "ts": "2026-02-09T16:57:47.237447"
+    }
+  ]
+}
