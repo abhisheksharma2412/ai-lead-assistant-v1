@@ -1,6 +1,0 @@
-{"type": "lead_field_captured", "tenant_id": "crossfit_hoboken", "session_id": "test1", "field": "first_name", "ts": "2026-02-09T16:53:17.507999"}
-{"type": "lead_field_captured", "tenant_id": "crossfit_hoboken", "session_id": "test1", "field": "phone", "ts": "2026-02-09T16:53:27.834694"}
-{"type": "lead_field_captured", "tenant_id": "crossfit_hoboken", "session_id": "test2", "field": "first_name", "ts": "2026-02-09T16:54:39.660160"}
-{"type": "lead_field_captured", "tenant_id": "crossfit_hoboken", "session_id": "test2", "field": "phone", "ts": "2026-02-09T16:55:08.669174"}
-{"type": "lead_field_captured", "tenant_id": "crossfit_hoboken", "session_id": "test3", "field": "first_name", "ts": "2026-02-09T16:56:04.206420"}
-{"type": "lead_field_captured", "tenant_id": "crossfit_hoboken", "session_id": "test3", "field": "phone", "ts": "2026-02-09T16:56:15.425310"}

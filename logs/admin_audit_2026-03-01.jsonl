@@ -1,2 +1,0 @@
-{"type": "admin_request", "ts": "2026-03-01T20:00:04.502420", "method": "POST", "path": "/admin/tenants/upsert", "status_code": 200, "actor": "admin_key:08dcdaa8e95c", "action": "tenant_upsert", "tenant_id": "demo_gym_2", "client_ip": "127.0.0.1", "detail": null}
-{"type": "admin_request", "ts": "2026-03-01T20:13:59.091217", "method": "GET", "path": "/admin/tenants/demo_gym_2/sessions/lead_webhook_test_2/lead-status", "status_code": 200, "actor": "admin_key:c665f8355d44", "action": "lead_status_read", "tenant_id": "demo_gym_2", "client_ip": "testclient", "detail": null}

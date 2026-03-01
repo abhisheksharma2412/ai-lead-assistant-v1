@@ -21,3 +21,16 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local secrets
+.env
+
+# Python env/cache
+.venv/
+__pycache__/
+*.pyc
+
+# Runtime artifacts
+logs/
+data/app.db
+data/sessions/
