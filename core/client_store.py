@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -45,7 +45,7 @@ def get_client_from_db(tenant_id: str) -> Optional[Dict[str, Any]]:
 
 def upsert_client_in_db(tenant_id: str, client: Dict[str, Any]) -> None:
     ensure_client_table()
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(timezone.utc).isoformat()
     payload = json.dumps(client, ensure_ascii=False)
 
     with _connect() as conn:

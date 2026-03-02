@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Dict, Any, Optional, List
 import json
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 from core.schema import validate_client, ClientConfigError
 from core.llm import llm_reply
@@ -63,7 +63,7 @@ def load_session(tenant_id: str, session_id: str) -> Dict[str, Any]:
             session = {
                 "tenant_id": tenant_id,
                 "session_id": session_id,
-                "created_at": datetime.utcnow().isoformat(),
+                "created_at": datetime.now(timezone.utc).isoformat(),
                 "lead": {},
                 "lead_capture": {
                     "last_asked": None,
@@ -94,7 +94,7 @@ def save_session(tenant_id: str, session_id: str, session: Dict[str, Any]) -> No
 
 def log_event(event: Dict[str, Any]) -> None:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    day = datetime.utcnow().strftime("%Y-%m-%d")
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     path = LOGS_DIR / f"events_{day}.jsonl"
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(event) + "\n")
@@ -109,6 +109,81 @@ def _required_missing(client: Dict[str, Any], lead: Dict[str, Any]) -> Optional[
         if not lead.get(field):
             return field
     return None
+
+
+def _is_frustration_text(user_text: str) -> bool:
+    t = user_text.strip().lower()
+    phrases = [
+        "already told you",
+        "just told you",
+        "i already told you",
+        "i just told you",
+        "you asked already",
+        "why are you asking",
+    ]
+    return any(p in t for p in phrases)
+
+
+def _last_assistant_text(session: Dict[str, Any]) -> str:
+    messages = session.get("messages", [])
+    if not isinstance(messages, list):
+        return ""
+    for m in reversed(messages):
+        if m.get("role") == "assistant":
+            return str(m.get("text") or "")
+    return ""
+
+
+def _field_label(field: str) -> str:
+    return {
+        "first_name": "first name",
+        "phone": "phone number",
+        "email": "email",
+    }.get(field, field.replace("_", " "))
+
+
+def _alternate_reask(field: str, fallback: str) -> str:
+    variants = {
+        "first_name": "To keep going, what first name should I use for you?",
+        "phone": "To continue, what is the best phone number to reach you?",
+        "email": "To continue, what email should we use?",
+    }
+    return variants.get(field, fallback)
+
+
+def _build_field_prompt(
+    *,
+    client: Dict[str, Any],
+    session: Dict[str, Any],
+    lead: Dict[str, Any],
+    field: str,
+    user_text: str,
+) -> str:
+    prompts = client.get("lead_capture", {}).get("prompts", {})
+    base_prompt = prompts.get(field, "Can you share that again?")
+
+    if _is_frustration_text(user_text):
+        known_parts: List[str] = []
+        if lead.get("first_name"):
+            known_parts.append(f"first name ({lead.get('first_name')})")
+        if lead.get("phone"):
+            p = str(lead.get("phone"))
+            masked = ("*" * max(0, len(p) - 4)) + p[-4:] if p else ""
+            known_parts.append(f"phone ({masked})")
+        if lead.get("email"):
+            known_parts.append("email")
+
+        if known_parts:
+            known_text = "I already have your " + ", ".join(known_parts) + ". "
+        else:
+            known_text = ""
+        return f"I hear you. {known_text}I still need your {_field_label(field)}."
+
+    last_bot = _last_assistant_text(session).strip().lower()
+    if last_bot and last_bot == base_prompt.strip().lower():
+        return _alternate_reask(field, base_prompt)
+
+    return base_prompt
 
 
 def _attempt_lead_delivery(
@@ -171,6 +246,34 @@ def _extract_field_value(field: str, user_text: str) -> Optional[str]:
     if not t:
         return None
 
+    if field == "first_name":
+        lowered = t.lower()
+        blocked_phrases = {
+            "just told you",
+            "i just told you",
+            "already told you",
+            "i already told you",
+            "told you",
+            "no",
+            "nah",
+            "n/a",
+            "na",
+            "none",
+            "skip",
+        }
+        if lowered in blocked_phrases:
+            return None
+
+        cleaned = "".join(ch if (ch.isalpha() or ch.isspace()) else " " for ch in t)
+        parts = [p for p in cleaned.split() if p]
+        if not parts:
+            return None
+
+        candidate = parts[0]
+        if 2 <= len(candidate) <= 32 and candidate.isalpha():
+            return candidate.title()
+        return None
+
     if field == "phone":
         digits = "".join(ch for ch in t if ch.isdigit())
         return digits if len(digits) >= 10 else None
@@ -228,7 +331,7 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
 
     session = load_session(tenant_id, session_id)
     mode = route_mode(user_text)
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(timezone.utc).isoformat()
 
     session["messages"].append({"role": "user", "text": user_text, "ts": now})
 
@@ -266,7 +369,13 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
             mode = AnswerMode.HANDOFF
         else:
             # Invalid value -> re-ask same field
-            bot_text = client["lead_capture"]["prompts"].get(last_asked, "Can you share that again?")
+            bot_text = _build_field_prompt(
+                client=client,
+                session=session,
+                lead=lead,
+                field=last_asked,
+                user_text=user_text,
+            )
             session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
             save_session(tenant_id, session_id, session)
             return Reply(text=bot_text, mode=AnswerMode.HANDOFF, events=events)
@@ -279,7 +388,13 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
 
         missing = _required_missing(client, lead)
         if missing:
-            bot_text = client["lead_capture"]["prompts"][missing]
+            bot_text = _build_field_prompt(
+                client=client,
+                session=session,
+                lead=lead,
+                field=missing,
+                user_text=user_text,
+            )
             lead_capture["last_asked"] = missing
             session["lead_capture"] = lead_capture
             session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
@@ -362,7 +477,13 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
 
     # If they've already gotten 1 conversational answer, and still missing lead fields:
     if (conv_count >= 1) and missing and (not conv_gate_triggered) and (lead_capture.get("last_asked") is None):
-        bot_text = client["lead_capture"]["prompts"][missing]
+        bot_text = _build_field_prompt(
+            client=client,
+            session=session,
+            lead=lead,
+            field=missing,
+            user_text=user_text,
+        )
         lead_capture["last_asked"] = missing
         lead_capture["conv_gate_triggered"] = True
         session["lead_capture"] = lead_capture

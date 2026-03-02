@@ -9,6 +9,7 @@ Current focus is health and fitness businesses.
 - `core/llm.py`: structured LLM response.
 - `data/sessions/`: conversation history per tenant/session.
 - `logs/`: event logs.
+- `web/`: browser widget assets (`widget.js`, `demo.html`)
 
 ## New: client config database foundation
 Client configs can now be read from SQLite first, then JSON fallback:
@@ -51,6 +52,8 @@ You can now onboard/update tenants with:
 - Header required: `x-admin-key: <ADMIN_API_KEY>`
 - `DELETE /admin/tenants/{tenant_id}` for tenant removal
 - `GET /admin/tenants/{tenant_id}/sessions/{session_id}/lead-status` for lead delivery status
+- `GET /admin/tenants/{tenant_id}/analytics` for tenant metrics
+- `GET /admin/tenants/{tenant_id}/sessions/{session_id}/quality` for conversation quality review
 
 ### Admin API key setup
 1. Set a strong key in your environment or `.env` file:
@@ -96,6 +99,12 @@ Request body:
       "timeout_seconds": 5,
       "max_attempts": 3
     },
+    "widget": {
+      "allowed_origins": [
+        "http://127.0.0.1:8000",
+        "https://your-business-site.com"
+      ]
+    },
     "lead_capture": {
       "required_fields": ["first_name", "phone"],
       "prompt_order": ["first_name", "phone"],
@@ -139,6 +148,30 @@ Delivery events are logged in `logs/events_YYYY-MM-DD.jsonl` as:
 - `lead_webhook_delivered`
 - `lead_webhook_failed`
 
+## Website widget integration
+Browser-safe endpoint:
+- `POST /chat/widget`
+- `OPTIONS /chat/widget?tenant_id=<tenant_id>` for preflight
+
+Rules:
+- Request must include `Origin` header.
+- `Origin` must be present in tenant config `widget.allowed_origins` (or use `"*"` for dev only).
+
+Embed snippet:
+
+```html
+<script>
+  window.AILeadAssistantConfig = {
+    apiBase: "https://your-api-domain.com",
+    tenantId: "demo_gym_2"
+  };
+</script>
+<script src="https://your-api-domain.com/widget/widget.js"></script>
+```
+
+Local demo page:
+- `http://127.0.0.1:8000/widget/demo.html`
+
 Lead status API returns:
 - `lead_captured`
 - `lead_delivery_sent`
@@ -146,6 +179,21 @@ Lead status API returns:
 - `lead_delivery_attempts`
 - `lead_delivery_last_error`
 - `lead_fields`
+
+Tenant analytics API returns:
+- `total_sessions`
+- `total_messages`
+- `leads_captured`
+- `lead_delivery_sent`
+- `lead_delivery_failed`
+- `lead_conversion_rate`
+
+Session quality API returns:
+- `quality_score` (0-100)
+- `summary` (`healthy`, `needs_attention`, `poor`)
+- `issues` (coded findings)
+- `suggestions` (actionable next steps)
+- `message_count`
 
 ## Admin audit logging
 All `/admin/*` requests are automatically audit-logged to:
@@ -163,3 +211,10 @@ Each event includes:
 - JSON files are fine for prototyping.
 - DB storage is required for scaling to many clients, admin tools, analytics, and safer updates.
 - This is step 1 toward full multi-tenant SaaS architecture.
+
+## Run tests
+Install deps in your virtualenv, then run:
+
+```powershell
+.\.venv\Scripts\python -m pytest -q
+```

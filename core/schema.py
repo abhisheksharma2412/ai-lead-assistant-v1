@@ -77,3 +77,14 @@ def validate_client(client: Dict[str, Any]) -> None:
         if "max_attempts" in ld:
             if not isinstance(ld["max_attempts"], int) or ld["max_attempts"] <= 0:
                 raise ClientConfigError("lead_delivery.max_attempts must be a positive integer")
+
+    # Optional widget config checks
+    widget = client.get("widget")
+    if widget is not None:
+        if not isinstance(widget, dict):
+            raise ClientConfigError("widget must be an object when provided")
+
+        allowed_origins = widget.get("allowed_origins")
+        if allowed_origins is not None:
+            if not isinstance(allowed_origins, list) or not all(isinstance(x, str) for x in allowed_origins):
+                raise ClientConfigError("widget.allowed_origins must be a list of strings")

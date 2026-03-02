@@ -1,8 +1,8 @@
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, List
 
 DATA_DIR = Path("data")
 DB_PATH = DATA_DIR / "app.db"
@@ -52,7 +52,7 @@ def get_session_from_db(tenant_id: str, session_id: str) -> Optional[Dict[str, A
 
 def upsert_session_in_db(tenant_id: str, session_id: str, session: Dict[str, Any]) -> None:
     ensure_session_table()
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(timezone.utc).isoformat()
     created_at = str(session.get("created_at") or now)
     payload = json.dumps(session, ensure_ascii=False)
 
@@ -68,3 +68,24 @@ def upsert_session_in_db(tenant_id: str, session_id: str, session: Dict[str, Any
             (tenant_id, session_id, payload, created_at, now),
         )
         conn.commit()
+
+
+def list_sessions_for_tenant(tenant_id: str) -> List[Dict[str, Any]]:
+    ensure_session_table()
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT session_json
+            FROM tenant_sessions
+            WHERE tenant_id = ?
+            """,
+            (tenant_id,),
+        ).fetchall()
+
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        try:
+            out.append(json.loads(row["session_json"]))
+        except Exception:
+            continue
+    return out

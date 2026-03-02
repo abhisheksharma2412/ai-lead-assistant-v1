@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Lead Widget Demo</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        background: linear-gradient(120deg, #f8fafc, #dbeafe);
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+      }
+      .card {
+        width: min(760px, 92vw);
+        background: white;
+        border-radius: 16px;
+        border: 1px solid #e5e7eb;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.09);
+        padding: 24px;
+      }
+      h1 {
+        margin-top: 0;
+      }
+      code {
+        background: #f3f4f6;
+        border-radius: 6px;
+        padding: 2px 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>AI Lead Assistant Demo</h1>
+      <p>
+        This page loads the website widget for tenant <code>demo_gym_2</code>.
+        Open the chat button in the bottom-right corner and try messages like
+        <code>pricing please</code>.
+      </p>
+      <p>
+        Make sure this origin is in your tenant config at
+        <code>widget.allowed_origins</code>.
+      </p>
+    </div>
+
+    <script>
+      window.AILeadAssistantConfig = {
+        apiBase: window.location.origin,
+        tenantId: "demo_gym_2"
+      };
+    </script>
+    <script src="/widget/widget.js"></script>
+  </body>
+</html>

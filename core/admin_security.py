@@ -2,7 +2,7 @@ import hashlib
 import json
 import os
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -45,12 +45,12 @@ def log_admin_audit_event(
     detail: Optional[str] = None,
 ) -> None:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    day = datetime.utcnow().strftime("%Y-%m-%d")
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     path = LOGS_DIR / f"admin_audit_{day}.jsonl"
 
     event = {
         "type": "admin_request",
-        "ts": datetime.utcnow().isoformat(),
+        "ts": datetime.now(timezone.utc).isoformat(),
         "method": request.method,
         "path": request.url.path,
         "status_code": status_code,
