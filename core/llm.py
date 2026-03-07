@@ -9,8 +9,7 @@ from openai import OpenAI
 
 # Load .env reliably (works with uvicorn --reload subprocesses too)
 load_dotenv(dotenv_path=Path(__file__).resolve().parents[1] / ".env")
-
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+_client = None
 
 # Strict structured output schema
 RESPONSE_SCHEMA = {
@@ -35,33 +34,64 @@ RESPONSE_SCHEMA = {
 }
 
 
+def _recent_history(session: dict, max_messages: int = 6, max_chars: int = 220) -> list[dict]:
+    messages = session.get("messages", [])
+    if not isinstance(messages, list):
+        return []
+
+    out = []
+    for m in messages[-max_messages:]:
+        role = str(m.get("role") or "")
+        text = str(m.get("text") or "").strip()
+        if role not in {"user", "assistant"} or not text:
+            continue
+        out.append({"role": role, "text": text[:max_chars]})
+    return out
+
+
+def _get_client():
+    global _client
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        return None
+    if _client is None:
+        _client = OpenAI(api_key=api_key)
+    return _client
+
+
+def _fallback_reply() -> dict:
+    return {
+        "reply_text": "I can help with pricing, trial, hours, and location. What would you like to know?",
+        "ask_field": None,
+        "field_prompt": None,
+        "lead_updates": {"first_name": None, "phone": None, "email": None},
+    }
+
+
 def llm_reply(*, client_context: dict, session: dict, user_text: str) -> dict:
-    instructions = f"""
-You are a website lead-assistant for: {client_context.get("business_name")}
+    client = _get_client()
+    if client is None:
+        return _fallback_reply()
 
-NON-NEGOTIABLE RULES:
-- Only use facts that appear in CLIENT_CONTEXT. Never invent.
-- If info is missing, say you don’t have it and provide the best relevant link from CLIENT_CONTEXT.
-- Keep replies under 150 characters. Be concise, friendly, and helpful.
-
-LEAD EXTRACTION RULES (STRICT):
-- Set lead_updates.first_name ONLY if user clearly gives a name.
-- Set lead_updates.phone ONLY if message contains 10+ digits (ignore spaces/dashes).
-- Set lead_updates.email ONLY if it contains '@' and '.'.
-- Otherwise set those fields to null.
-
-OUTPUT FORMAT:
-- Always return valid JSON matching the schema.
-- If you want the system to ask for a field next, set ask_field to "first_name" or "phone" or "email"
-  and set field_prompt to a short prompt.
-- If not asking, set ask_field=null and field_prompt=null.
-
-CLIENT_CONTEXT:
-{json.dumps(client_context, ensure_ascii=False)}
-
-SESSION_LEAD:
-{json.dumps(session.get("lead", {}), ensure_ascii=False)}
-"""
+    instructions = (
+        f"You are the lead assistant for {client_context.get('business_name')}. "
+        "Rules: use only CLIENT_CONTEXT facts; never invent; "
+        "if missing info, say so briefly and share best relevant link; "
+        "reply under 150 chars. "
+        "Be friendly and concise, answer the user's actual question first. "
+        "Do not ask for name/phone/email in casual Q&A. "
+        "Ask contact details only when user intent is pricing, trial, booking, or follow-up. "
+        "Never ask extra contact fields after required capture is done unless user explicitly requests follow-up. "
+        "Use a helpful consultant tone: 1 direct answer + 1 practical next step when relevant. "
+        "If user asks for recommendations, ask one short clarifying question only when necessary. "
+        "lead_updates rules: first_name only if clear name; phone only if 10+ digits; "
+        "email only if contains @ and .; otherwise null. "
+        "Return strict JSON schema only. "
+        "ask_field must be first_name|phone|email or null; field_prompt null unless asking. "
+        f"CLIENT_CONTEXT={json.dumps(client_context, ensure_ascii=False, separators=(',', ':'))} "
+        f"SESSION_LEAD={json.dumps(session.get('lead', {}), ensure_ascii=False, separators=(',', ':'))} "
+        f"RECENT_HISTORY={json.dumps(_recent_history(session), ensure_ascii=False, separators=(',', ':'))}"
+    )
 
     resp = client.chat.completions.create(
         model="gpt-4.1-mini",
@@ -80,4 +110,3 @@ SESSION_LEAD:
     )
 
     return json.loads(resp.choices[0].message.content)
-
