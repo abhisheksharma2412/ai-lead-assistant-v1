@@ -3,7 +3,10 @@
 from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, Any, Optional, List
+import hashlib
 import json
+import re
+from difflib import get_close_matches
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -13,6 +16,7 @@ from core.context import build_small_client_context
 from core.client_store import get_client_from_db
 from core.session_store import get_session_from_db, upsert_session_in_db
 from core.lead_delivery import deliver_lead_webhook
+from core.alerts import send_lead_webhook_failure_alert
 
 DATA_DIR = Path("data")
 CLIENTS_DIR = DATA_DIR / "clients"
@@ -84,6 +88,10 @@ def load_session(tenant_id: str, session_id: str) -> Dict[str, Any]:
     session["lead_capture"].setdefault("conv_gate_triggered", False)
     session["lead_capture"].setdefault("lead_delivery_sent", False)
     session["lead_capture"].setdefault("lead_delivery_attempts", 0)
+    session["lead_capture"].setdefault("playbook_followups_asked", [])
+    session["lead_capture"].setdefault("playbook_followup_variants", {})
+    session["lead_capture"].setdefault("playbook_variant_conversion_logged", [])
+    session["lead_capture"].setdefault("class_reco_pending", False)
 
     return session
 
@@ -124,6 +132,103 @@ def _is_frustration_text(user_text: str) -> bool:
     return any(p in t for p in phrases)
 
 
+def _is_greeting_text(user_text: str) -> bool:
+    t = user_text.strip().lower()
+    return t in {"hi", "hii", "hey", "hello", "helo", "hlo", "yo", "sup", "hu"}
+
+
+def _is_phone_refusal_text(user_text: str) -> bool:
+    t = user_text.strip().lower()
+    phrases = [
+        "dont want",
+        "don't want",
+        "do not want",
+        "not comfortable",
+        "no phone",
+        "without phone",
+        "i don't want to give",
+        "i dont want to give",
+        "prefer not",
+    ]
+    return any(p in t for p in phrases)
+
+
+def _normalize_user_text(user_text: str) -> str:
+    text = (user_text or "").strip()
+    if not text:
+        return ""
+
+    alias_map = {
+        "hu": "hi",
+        "helo": "hello",
+        "hlo": "hello",
+        "pritcing": "pricing",
+        "prcing": "pricing",
+        "pricng": "pricing",
+        "trail": "trial",
+        "bok": "book",
+        "bokking": "booking",
+        "locaton": "location",
+        "adress": "address",
+    }
+    vocab = [
+        "hi", "hello", "pricing", "price", "cost", "membership", "trial",
+        "book", "booking", "hours", "open", "close", "location", "address",
+        "where", "class", "recommend",
+    ]
+
+    tokens = re.findall(r"\w+|\W+", text.lower())
+    out: list[str] = []
+    for tok in tokens:
+        if not tok.isalpha():
+            out.append(tok)
+            continue
+        if tok in alias_map:
+            out.append(alias_map[tok])
+            continue
+        close = get_close_matches(tok, vocab, n=1, cutoff=0.88)
+        out.append(close[0] if close else tok)
+    return "".join(out)
+
+
+def _intent_with_confidence(user_text: str) -> tuple[Optional[str], float]:
+    t = user_text.lower()
+    trial_words = ["trial", "book", "booking", "free trial", "intro"]
+    price_words = ["price", "pricing", "cost", "membership", "rates"]
+
+    trial_hits = sum(1 for w in trial_words if w in t)
+    price_hits = sum(1 for w in price_words if w in t)
+
+    if trial_hits > 0 and price_hits == 0:
+        return "trial", 0.95 if trial_hits >= 2 else 0.8
+    if price_hits > 0 and trial_hits == 0:
+        return "pricing", 0.95 if price_hits >= 2 else 0.8
+    if trial_hits > 0 and price_hits > 0:
+        return None, 0.35
+    return None, 0.0
+
+
+def _clarify_intent_one_liner() -> str:
+    return "Quick check: do you want pricing info, trial booking, or class schedule?"
+
+
+def _phone_refusal_reply(client: Dict[str, Any]) -> str:
+    links = client.get("v1_intent_links", {})
+    pricing = links.get("pricing") if isinstance(links, dict) else None
+    trial = links.get("trial") if isinstance(links, dict) else None
+    schedule = _schedule_link(client)
+
+    parts = ["No problem. You can continue without sharing your phone."]
+    if pricing:
+        parts.append(f"Pricing details: {pricing}")
+    if trial:
+        parts.append(f"Trial booking: {trial}")
+    if schedule:
+        parts.append(f"Class schedule: {schedule}")
+    parts.append("If you'd like personalized help later, share your phone anytime.")
+    return " ".join(parts)
+
+
 def _last_assistant_text(session: Dict[str, Any]) -> str:
     messages = session.get("messages", [])
     if not isinstance(messages, list):
@@ -144,9 +249,9 @@ def _field_label(field: str) -> str:
 
 def _alternate_reask(field: str, fallback: str) -> str:
     variants = {
-        "first_name": "To keep going, what first name should I use for you?",
-        "phone": "To continue, what is the best phone number to reach you?",
-        "email": "To continue, what email should we use?",
+        "first_name": "Thanks. What first name should I use for you?",
+        "phone": "Thanks. What's the best phone number to reach you?",
+        "email": "Thanks. What's the best email to use?",
     }
     return variants.get(field, fallback)
 
@@ -158,9 +263,11 @@ def _build_field_prompt(
     lead: Dict[str, Any],
     field: str,
     user_text: str,
+    intent: Optional[str] = None,
 ) -> str:
     prompts = client.get("lead_capture", {}).get("prompts", {})
     base_prompt = prompts.get(field, "Can you share that again?")
+    prompt_text = base_prompt
 
     if _is_frustration_text(user_text):
         known_parts: List[str] = []
@@ -177,13 +284,45 @@ def _build_field_prompt(
             known_text = "I already have your " + ", ".join(known_parts) + ". "
         else:
             known_text = ""
-        return f"I hear you. {known_text}I still need your {_field_label(field)}."
+        prompt_text = f"I hear you. {known_text}To help properly, I still need your {_field_label(field)}."
+        return prompt_text
+
+    # Conversion-friendly prompts: share value first, then request details.
+    if intent == "pricing":
+        summary = client.get("pricing_policy", {}).get("summary", [])
+        teaser = ""
+        if isinstance(summary, list) and summary:
+            top = summary[0]
+            if isinstance(top, dict):
+                label = str(top.get("label") or "").strip()
+                amount = str(top.get("amount_display") or "").strip()
+                if label or amount:
+                    teaser = f"We have options like {label}: {amount}. "
+        if field == "first_name":
+            prompt_text = f"{teaser}I can help you choose the right option. What's your first name?"
+        elif field == "phone":
+            prompt_text = f"{teaser}So I can recommend the best fit, what's your phone number?"
+
+    if intent == "trial":
+        trial_link = (
+            client.get("v1_intent_links", {}).get("trial")
+            or client.get("cta", {}).get("link")
+            or client.get("website")
+        )
+        if field == "first_name":
+            prompt_text = "Great, I can help you start a trial. What's your first name?"
+        elif field == "phone":
+            prompt_text = "Perfect. What's the best phone number for booking your intro slot?"
+        elif field == "email":
+            prompt_text = "If you want, I can also send details by email. What's the best email?"
+        elif trial_link:
+            prompt_text = f"You can also check trial details here: {trial_link}"
 
     last_bot = _last_assistant_text(session).strip().lower()
-    if last_bot and last_bot == base_prompt.strip().lower():
-        return _alternate_reask(field, base_prompt)
+    if last_bot and last_bot == prompt_text.strip().lower():
+        return _alternate_reask(field, prompt_text)
 
-    return base_prompt
+    return prompt_text
 
 
 def _attempt_lead_delivery(
@@ -240,6 +379,115 @@ def _attempt_lead_delivery(
     events.append(event)
     log_event(event)
 
+    if not result.get("success"):
+        alert_result = send_lead_webhook_failure_alert(
+            tenant_id=tenant_id,
+            session_id=session_id,
+            attempt=lead_capture["lead_delivery_attempts"],
+            status_code=result.get("status_code"),
+            error=result.get("error"),
+            ts=ts,
+        )
+        alert_event_type = "lead_webhook_alert_skipped"
+        if alert_result.get("attempted") and alert_result.get("success"):
+            alert_event_type = "lead_webhook_alert_sent"
+        elif alert_result.get("attempted") and not alert_result.get("success"):
+            alert_event_type = "lead_webhook_alert_failed"
+
+        lead_capture["lead_alert_status"] = alert_event_type.replace("lead_webhook_alert_", "")
+        lead_capture["lead_alert_ts"] = ts
+        lead_capture["lead_alert_error"] = alert_result.get("error")
+        lead_capture["lead_alert_reason"] = alert_result.get("reason")
+        session["lead_capture"] = lead_capture
+
+        alert_event = {
+            "type": alert_event_type,
+            "tenant_id": tenant_id,
+            "session_id": session_id,
+            "ts": ts,
+            "attempt": lead_capture["lead_delivery_attempts"],
+            "error": alert_result.get("error"),
+            "reason": alert_result.get("reason"),
+        }
+        events.append(alert_event)
+        log_event(alert_event)
+
+
+def _intent_followup(
+    *,
+    client: Dict[str, Any],
+    intent: str,
+    session_id: str,
+    lead_capture: Dict[str, Any],
+) -> tuple[str, Optional[str]]:
+    asked = lead_capture.get("playbook_followups_asked", [])
+    if not isinstance(asked, list):
+        asked = []
+    if intent in asked:
+        return "", None
+
+    msg_lib = client.get("assistant_policy", {}).get("message_library", {})
+    ab_test = client.get("assistant_policy", {}).get("ab_test", {})
+    industry = str(client.get("industry") or "").strip().lower()
+
+    trial_candidates = []
+    pricing_candidates = []
+    if isinstance(msg_lib, dict):
+        raw_trial = msg_lib.get("playbook_followup_trial_variants", [])
+        raw_pricing = msg_lib.get("playbook_followup_pricing_variants", [])
+        if isinstance(raw_trial, list):
+            trial_candidates = [x for x in raw_trial if isinstance(x, str) and x.strip()]
+        if isinstance(raw_pricing, list):
+            pricing_candidates = [x for x in raw_pricing if isinstance(x, str) and x.strip()]
+
+    if not trial_candidates or not pricing_candidates:
+        if industry in {"fitness", "health_fitness", "health and fitness", "gym"}:
+            default_trial = "Want help picking your first class time?"
+            default_pricing = "Want help choosing unlimited vs class-pack?"
+        else:
+            default_trial = "Want help choosing the best time to get started?"
+            default_pricing = "Want help choosing the best plan for your goals?"
+
+        if not trial_candidates:
+            trial_candidates = [default_trial]
+        if not pricing_candidates:
+            pricing_candidates = [default_pricing]
+
+    def _variant_candidates(value: Any) -> Dict[str, str]:
+        if isinstance(value, dict):
+            out = {}
+            for k in ("A", "B"):
+                v = value.get(k)
+                if isinstance(v, str) and v.strip():
+                    out[k] = v.strip()
+            return out
+        if isinstance(value, list):
+            cleaned = [x.strip() for x in value if isinstance(x, str) and x.strip()]
+            if len(cleaned) >= 2:
+                return {"A": cleaned[0], "B": cleaned[1]}
+        return {}
+
+    ab_key = "playbook_followup_trial_variants" if intent == "trial" else "playbook_followup_pricing_variants"
+    ab_candidates = _variant_candidates(ab_test.get(ab_key) if isinstance(ab_test, dict) else None)
+
+    variant: Optional[str] = None
+    if ab_candidates.get("A") and ab_candidates.get("B"):
+        digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        variant = "A" if (int(digest[:8], 16) % 2 == 0) else "B"
+        followup = ab_candidates[variant]
+    else:
+        followup = trial_candidates[0] if intent == "trial" else pricing_candidates[0]
+        variant = "default"
+
+    asked.append(intent)
+    lead_capture["playbook_followups_asked"] = asked
+    variants = lead_capture.get("playbook_followup_variants", {})
+    if not isinstance(variants, dict):
+        variants = {}
+    variants[intent] = variant
+    lead_capture["playbook_followup_variants"] = variants
+    return followup, variant
+
 
 def _extract_field_value(field: str, user_text: str) -> Optional[str]:
     t = user_text.strip()
@@ -247,6 +495,8 @@ def _extract_field_value(field: str, user_text: str) -> Optional[str]:
         return None
 
     if field == "first_name":
+        if _is_greeting_text(t):
+            return None
         lowered = t.lower()
         blocked_phrases = {
             "just told you",
@@ -270,6 +520,20 @@ def _extract_field_value(field: str, user_text: str) -> Optional[str]:
             return None
 
         candidate = parts[0]
+        blocked_words = {
+            "price", "pricing", "cost", "membership", "rates",
+            "trial", "book", "booking", "intro",
+            "hours", "hour", "open", "close", "schedule",
+            "location", "address", "where",
+            "help", "hello", "hi", "hey", "thanks", "thank",
+            "can", "could", "would", "should", "please",
+            "yes", "yeah", "yep", "no", "nope",
+            "recommend", "recommendation", "class", "gym",
+            "strength", "fat", "loss", "general", "fitness",
+        }
+        if candidate.lower() in blocked_words:
+            return None
+
         if 2 <= len(candidate) <= 32 and candidate.isalpha():
             return candidate.title()
         return None
@@ -284,19 +548,110 @@ def _extract_field_value(field: str, user_text: str) -> Optional[str]:
     return t
 
 
+def _extract_possible_lead_updates(user_text: str) -> Dict[str, str]:
+    updates: Dict[str, str] = {}
+
+    first_name = _extract_field_value("first_name", user_text)
+    if first_name:
+        updates["first_name"] = first_name
+
+    phone = _extract_field_value("phone", user_text)
+    if phone:
+        updates["phone"] = phone
+
+    email = _extract_field_value("email", user_text)
+    if email:
+        updates["email"] = email
+
+    return updates
+
+
+def _is_class_recommendation_intent(user_text: str) -> bool:
+    t = user_text.strip().lower()
+    keywords = [
+        "recommend",
+        "recommendation",
+        "which class",
+        "what class",
+        "best class",
+        "class should i",
+        "help me choose",
+    ]
+    return any(k in t for k in keywords)
+
+
+def _extract_goal_bucket(user_text: str) -> Optional[str]:
+    t = user_text.strip().lower()
+    if any(k in t for k in ["strength", "muscle", "power", "performance"]):
+        return "strength"
+    if any(k in t for k in ["fat", "weight", "lose", "lean", "cardio"]):
+        return "fat_loss"
+    if any(k in t for k in ["beginner", "new", "start", "first time", "general", "fitness"]):
+        return "general"
+    return None
+
+
+def _schedule_link(client: Dict[str, Any]) -> str:
+    links = client.get("v1_intent_links", {})
+    if isinstance(links, dict) and isinstance(links.get("schedule"), str) and links.get("schedule").strip():
+        return links.get("schedule").strip()
+    hours = client.get("hours", {})
+    if isinstance(hours, dict) and isinstance(hours.get("link"), str) and hours.get("link").strip():
+        return hours.get("link").strip()
+    return str(client.get("website") or "").strip()
+
+
+def _configured_class_recommendation(client: Dict[str, Any], goal: str) -> Optional[str]:
+    policy = client.get("assistant_policy", {})
+    if not isinstance(policy, dict):
+        return None
+    recs = policy.get("class_recommendations", {})
+    if not isinstance(recs, dict):
+        return None
+
+    val = recs.get(goal)
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    return None
+
+
+def _class_recommendation_text(client: Dict[str, Any], goal: str) -> str:
+    schedule = _schedule_link(client)
+    configured = _configured_class_recommendation(client, goal)
+    if configured:
+        if "http://" in configured or "https://" in configured:
+            return configured
+        return f"{configured} See times here: {schedule}"
+
+    return ""
+
+
+def _callback_handoff_intro() -> str:
+    return "Great question. I don't want to guess the best class without coach guidance."
+
+
+def _callback_handoff_done(client: Dict[str, Any], lead: Dict[str, Any]) -> str:
+    schedule = _schedule_link(client)
+    first_name = str(lead.get("first_name") or "").strip()
+    if first_name:
+        return (
+            f"Thanks {first_name}. Our coaching team will call you shortly to recommend the best class. "
+            f"You can also view current times here: {schedule}"
+        )
+    return (
+        "Thanks. Our coaching team will call you shortly to recommend the best class. "
+        f"You can also view current times here: {schedule}"
+    )
+
+
 # -------------------------
 # Intent Helpers
 # -------------------------
 
 def _handoff_intent(user_text: str) -> Optional[str]:
-    t = user_text.lower()
-    trial_words = ["trial", "book", "booking", "free trial", "intro"]
-    price_words = ["price", "pricing", "cost", "membership", "rates"]
-
-    if any(w in t for w in trial_words):
-        return "trial"
-    if any(w in t for w in price_words):
-        return "pricing"
+    intent, confidence = _intent_with_confidence(user_text)
+    if confidence >= 0.7:
+        return intent
     return None
 
 
@@ -330,7 +685,8 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
         )
 
     session = load_session(tenant_id, session_id)
-    mode = route_mode(user_text)
+    normalized_text = _normalize_user_text(user_text)
+    mode = route_mode(normalized_text)
     now = datetime.now(timezone.utc).isoformat()
 
     session["messages"].append({"role": "user", "text": user_text, "ts": now})
@@ -339,18 +695,148 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
     lead_capture = session.get("lead_capture", {})
     events: List[Dict[str, Any]] = []
 
+    # Opportunistically capture lead fields from any user message to reduce turns.
+    updates = _extract_possible_lead_updates(normalized_text)
+    for field, value in updates.items():
+        if not lead.get(field):
+            lead[field] = value
+            log_event({
+                "type": "lead_field_captured",
+                "tenant_id": tenant_id,
+                "session_id": session_id,
+                "field": field,
+                "ts": now
+            })
+    session["lead"] = lead
+
+    # If we were waiting on a specific field and this message satisfied it, continue in handoff flow.
+    waiting_field = lead_capture.get("last_asked")
+    if waiting_field and lead.get(waiting_field):
+        lead_capture["last_asked"] = None
+        session["lead_capture"] = lead_capture
+        mode = AnswerMode.HANDOFF
+
     # Store pending intent when user asks a gated question
-    incoming_intent = _handoff_intent(user_text)
+    incoming_intent, intent_conf = _intent_with_confidence(normalized_text)
+    if incoming_intent is not None and intent_conf < 0.7:
+        incoming_intent = None
+
     if incoming_intent:
         lead_capture["pending_intent"] = incoming_intent
         session["lead_capture"] = lead_capture
+
+    if incoming_intent is None and intent_conf > 0:
+        bot_text = _clarify_intent_one_liner()
+        session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+        event = {
+            "type": "ambiguous_intent_detected",
+            "tenant_id": tenant_id,
+            "session_id": session_id,
+            "raw_user_text": user_text,
+            "normalized_user_text": normalized_text,
+            "ts": now,
+        }
+        events.append(event)
+        log_event(event)
+        save_session(tenant_id, session_id, session)
+        return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
+
+    # -----------------------------------
+    # Mini-flow: class recommendation
+    # Ask one goal question, then recommend + schedule link
+    # -----------------------------------
+    if lead_capture.get("class_reco_pending") and not lead_capture.get("last_asked"):
+        goal = _extract_goal_bucket(normalized_text)
+        if goal is None:
+            bot_text = "Got it. Is your main goal strength, fat loss, or general fitness?"
+            session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+            save_session(tenant_id, session_id, session)
+            return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
+
+        configured = _configured_class_recommendation(client, goal)
+        if configured:
+            lead_capture["class_reco_pending"] = False
+            session["lead_capture"] = lead_capture
+            bot_text = _class_recommendation_text(client, goal)
+            session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+            save_session(tenant_id, session_id, session)
+            return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
+
+        missing = _required_missing(client, lead)
+        if missing:
+            intro = _callback_handoff_intro()
+            prompt = _build_field_prompt(
+                client=client,
+                session=session,
+                lead=lead,
+                field=missing,
+                user_text=normalized_text,
+                intent="trial",
+            )
+            bot_text = f"{intro} {prompt}"
+            lead_capture["class_reco_pending"] = False
+            lead_capture["pending_intent"] = "callback_recommendation"
+            lead_capture["last_asked"] = missing
+            session["lead_capture"] = lead_capture
+            session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+            save_session(tenant_id, session_id, session)
+            return Reply(text=bot_text, mode=AnswerMode.HANDOFF, events=events)
+
+        _attempt_lead_delivery(
+            client=client,
+            session=session,
+            tenant_id=tenant_id,
+            session_id=session_id,
+            lead=lead,
+            lead_capture=lead_capture,
+            intent="recommendation",
+            ts=now,
+            events=events,
+        )
+        lead_capture["class_reco_pending"] = False
+        session["lead_capture"] = lead_capture
+        bot_text = _callback_handoff_done(client, lead)
+        session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+        save_session(tenant_id, session_id, session)
+        return Reply(text=bot_text, mode=AnswerMode.HANDOFF, events=events)
+
+    if (
+        _is_class_recommendation_intent(normalized_text)
+        and not incoming_intent
+        and not lead_capture.get("last_asked")
+    ):
+        lead_capture["class_reco_pending"] = True
+        session["lead_capture"] = lead_capture
+        bot_text = "Happy to help. What's your main goal right now: strength, fat loss, or general fitness?"
+        session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+        save_session(tenant_id, session_id, session)
+        return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
 
     # -------------------------------------------------
     # STICKY LEAD-CAPTURE (always runs first)
     # -------------------------------------------------
     last_asked = lead_capture.get("last_asked")
     if last_asked and not lead.get(last_asked):
-        value = _extract_field_value(last_asked, user_text)
+        # If user shifts to class recommendation, pivot instead of forcing phone/name loop.
+        if _is_class_recommendation_intent(normalized_text):
+            lead_capture["last_asked"] = None
+            lead_capture["pending_intent"] = None
+            lead_capture["class_reco_pending"] = True
+            session["lead_capture"] = lead_capture
+            bot_text = "Happy to help. What's your main goal right now: strength, fat loss, or general fitness?"
+            session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+            save_session(tenant_id, session_id, session)
+            return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
+
+        if _is_phone_refusal_text(normalized_text):
+            bot_text = _phone_refusal_reply(client)
+            lead_capture["last_asked"] = None
+            session["lead_capture"] = lead_capture
+            session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+            save_session(tenant_id, session_id, session)
+            return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
+
+        value = _extract_field_value(last_asked, normalized_text)
         if value:
             lead[last_asked] = value
             session["lead"] = lead
@@ -368,13 +854,23 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
             # After capturing, continue gating flow if needed
             mode = AnswerMode.HANDOFF
         else:
+            if last_asked == "phone" and _is_phone_refusal_text(normalized_text):
+                bot_text = _phone_refusal_reply(client)
+                lead_capture["last_asked"] = None
+                lead_capture["pending_intent"] = None
+                session["lead_capture"] = lead_capture
+                session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
+                save_session(tenant_id, session_id, session)
+                return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
+
             # Invalid value -> re-ask same field
             bot_text = _build_field_prompt(
                 client=client,
                 session=session,
                 lead=lead,
                 field=last_asked,
-                user_text=user_text,
+                user_text=normalized_text,
+                intent=lead_capture.get("pending_intent"),
             )
             session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
             save_session(tenant_id, session_id, session)
@@ -393,7 +889,8 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
                 session=session,
                 lead=lead,
                 field=missing,
-                user_text=user_text,
+                user_text=normalized_text,
+                intent=intent,
             )
             lead_capture["last_asked"] = missing
             session["lead_capture"] = lead_capture
@@ -414,13 +911,16 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
         )
 
         # Lead complete -> respond based on intent
-        if intent == "trial":
+        if intent == "callback_recommendation":
+            bot_text = _callback_handoff_done(client, lead)
+            bot_mode = AnswerMode.HANDOFF
+        elif intent == "trial":
             trial_link = (
                 client.get("v1_intent_links", {}).get("trial")
                 or client.get("cta", {}).get("link")
                 or client.get("website")
             )
-            bot_text = f"Sure — book a free trial here: {trial_link}"
+            bot_text = f"Great choice. You can book a free trial here: {trial_link}"
             bot_mode = AnswerMode.JSON_ONLY
         else:
             pricing_policy = client["pricing_policy"]
@@ -435,6 +935,46 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
             )
             bot_mode = AnswerMode.JSON_ONLY
 
+        if intent in {"trial", "pricing"}:
+            followup, variant = _intent_followup(
+                client=client,
+                intent=intent,
+                session_id=session_id,
+                lead_capture=lead_capture,
+            )
+            if followup:
+                bot_text = f"{bot_text}\n\n{followup}"
+                shown_event = {
+                    "type": "followup_variant_shown",
+                    "tenant_id": tenant_id,
+                    "session_id": session_id,
+                    "intent": intent,
+                    "variant": variant,
+                    "ts": now,
+                }
+                events.append(shown_event)
+                log_event(shown_event)
+
+        variants = lead_capture.get("playbook_followup_variants", {})
+        logged = lead_capture.get("playbook_variant_conversion_logged", [])
+        if not isinstance(variants, dict):
+            variants = {}
+        if not isinstance(logged, list):
+            logged = []
+        if intent in variants and intent not in logged:
+            conv_event = {
+                "type": "lead_completed_after_variant",
+                "tenant_id": tenant_id,
+                "session_id": session_id,
+                "intent": intent,
+                "variant": variants.get(intent),
+                "ts": now,
+            }
+            events.append(conv_event)
+            log_event(conv_event)
+            logged.append(intent)
+            lead_capture["playbook_variant_conversion_logged"] = logged
+
         # Clear pending intent after serving
         lead_capture["pending_intent"] = None
         session["lead_capture"] = lead_capture
@@ -447,7 +987,7 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
     # JSON_ONLY (hours/location)
     # -------------------------
     if mode == AnswerMode.JSON_ONLY:
-        t = user_text.lower()
+        t = normalized_text.lower()
         parts: List[str] = []
 
         if any(k in t for k in ["hour", "open", "close"]):
@@ -461,44 +1001,23 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
             if contact:
                 parts.append(f"Directions: {contact}")
 
-        bot_text = " ".join(parts) if parts else "How can I help?"
+        bot_text = " ".join(parts) if parts else "Happy to help. What can I answer for you?"
         session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
         save_session(tenant_id, session_id, session)
         return Reply(text=bot_text, mode=AnswerMode.JSON_ONLY, events=events)
 
     # -------------------------
     # CONVERSATIONAL (LLM)
-    #  - Answer first question
-    #  - On second question, interject and ask for name/phone
     # -------------------------
     conv_count = int(lead_capture.get("conv_answers_count", 0))
-    conv_gate_triggered = bool(lead_capture.get("conv_gate_triggered", False))
-    missing = _required_missing(client, lead)
-
-    # If they've already gotten 1 conversational answer, and still missing lead fields:
-    if (conv_count >= 1) and missing and (not conv_gate_triggered) and (lead_capture.get("last_asked") is None):
-        bot_text = _build_field_prompt(
-            client=client,
-            session=session,
-            lead=lead,
-            field=missing,
-            user_text=user_text,
-        )
-        lead_capture["last_asked"] = missing
-        lead_capture["conv_gate_triggered"] = True
-        session["lead_capture"] = lead_capture
-
-        session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
-        save_session(tenant_id, session_id, session)
-        return Reply(text=bot_text, mode=AnswerMode.HANDOFF, events=events)
 
     # Otherwise answer normally with LLM
     try:
         small_context = build_small_client_context(client)
-        result = llm_reply(client_context=small_context, session=session, user_text=user_text)
-        bot_text = result.get("reply_text") or "How can I help?"
+        result = llm_reply(client_context=small_context, session=session, user_text=normalized_text)
+        bot_text = result.get("reply_text") or "Happy to help. What can I answer for you?"
     except Exception:
-        bot_text = "Sorry — I’m having trouble right now. Try again?"
+        bot_text = "Sorry, I'm having trouble right now. Please try again."
 
     # Count only actual conversational answers
     lead_capture["conv_answers_count"] = conv_count + 1
@@ -507,3 +1026,4 @@ def reply(tenant_id: str, session_id: str, user_text: str) -> Reply:
     session["messages"].append({"role": "assistant", "text": bot_text, "ts": now})
     save_session(tenant_id, session_id, session)
     return Reply(text=bot_text, mode=AnswerMode.CONVERSATIONAL, events=events)
+
